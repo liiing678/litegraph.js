@@ -764,7 +764,15 @@
 			}
 		}
 
+		if(geometry.coords)
+		{
+			if( !this.geometry.coords || this.geometry.coords.length != geometry.coords.length )
+				this.geometry.coords = new Float32Array( geometry.coords.length );
+			this.geometry.coords.set( geometry.coords );
+		}
+
 		this.geometry.type = geometry.type;
+		this.geometry._id = geometry._id;
 		this.geometry._version++;
 	}
 
@@ -810,6 +818,7 @@
 	LGraphGeometryPolygon.prototype.updateGeometry = function(sides, radius) {
 		var num = 3*sides;
 		var vertices = this.geometry.vertices;
+		var sides_changed = (this.last_info.sides != sides);
 		if( !vertices || vertices.length != num )
 			vertices = this.geometry.vertices = new Float32Array( 3*sides );
 		var delta = (Math.PI * 2) / sides;
@@ -836,7 +845,8 @@
 
 			}
 		}
-		this.geometry._id = ++this.geometry_id;
+		if(sides_changed)
+			this.geometry._id = ++this.geometry_id;
 		this.geometry._version = ++this.version;
 		this.last_info.sides = sides;
 		this.last_info.radius = radius;
@@ -853,6 +863,7 @@
 		this.version = -1;
 
 		this._last_geo_version = -1;
+		this._last_geo_id = -1;
 		this._must_update = true;
 	}
 
@@ -869,11 +880,13 @@
 		if( !geo || !this.isOutputConnected(0) )
 			return;
 
-		if(geo.version != this._last_geo_version || this._must_update)
+		if(geo._version != this._last_geo_version || geo._id != this._last_geo_id || this._must_update)
 		{
 			this._geo = this.extrudeGeometry( geo, this._geo );
 			if(this._geo)
-				this._geo.version = this.version++;
+				this._geo._version = this.version++;
+			this._last_geo_version = geo._version;
+			this._last_geo_id = geo._id;
 			this._must_update = false;
 		}
 
@@ -923,7 +936,7 @@
 		}
 
 		var out_geo = {
-			_id: generateGeometryId(),
+			_id: "e_" + geo._id,
 			type: "triangles",
 			vertices: new_vertices
 		};
