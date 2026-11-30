@@ -102,11 +102,11 @@ describe("register node types", () => {
 
         Sum.prototype.onPropertyChange = true;
         lg.LiteGraph.registerNodeType("math/sum", Sum);
-        expect(consoleSpy).toBeCalledTimes(1);
-        expect(consoleSpy).toBeCalledWith(
+        expect(consoleSpy).toHaveBeenCalledTimes(1);
+        expect(consoleSpy).toHaveBeenCalledWith(
             expect.stringContaining("has onPropertyChange method")
         );
-        expect(consoleSpy).toBeCalledWith(expect.stringContaining("math/sum"));
+        expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining("math/sum"));
     });
 
     test("registering supported file extensions", () => {
@@ -223,4 +223,202 @@ describe("unregister node types", () => {
         lg.LiteGraph.unregisterNodeType("blank/node");
         expect(lg.LiteGraph.registered_node_types["blank/node"]).toBeFalsy();
     })
+});
+
+describe("graph configure merge with keep_old", () => {
+    let lg;
+    let Source, Consumer;
+
+    beforeEach(() => {
+        jest.resetModules();
+        lg = require("./litegraph");
+
+        Source = function Source() {
+            this.addOutput("out", "number");
+        };
+        Source.prototype.onExecute = function () {
+            this.setOutputData(0, 42);
+        };
+
+        Consumer = function Consumer() {
+            this.addInput("in", "number");
+        };
+        Consumer.prototype.onExecute = function (val) {
+            this._last_val = val;
+        };
+    });
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    test("merge fragment into scene does not delete existing scene links", () => {
+        lg.LiteGraph.registerNodeType("test/source", Source);
+        lg.LiteGraph.registerNodeType("test/consumer", Consumer);
+
+        var graph = new lg.LGraph();
+        var src = lg.LiteGraph.createNode("test/source");
+        src.id = 1;
+        graph.add(src);
+        var cons = lg.LiteGraph.createNode("test/consumer");
+        cons.id = 2;
+        graph.add(cons);
+        src.connect(0, cons, 0);
+        expect(Object.keys(graph.links).length).toBe(1);
+
+        var frag = new lg.LGraph();
+        var fsrc = lg.LiteGraph.createNode("test/source");
+        fsrc.id = 1;
+        frag.add(fsrc);
+        var fcons = lg.LiteGraph.createNode("test/consumer");
+        fcons.id = 3;
+        frag.add(fcons);
+        fsrc.connect(0, fcons, 0);
+
+        var frag_data = frag.serialize();
+
+        graph.configure(frag_data, true);
+
+        expect(graph._nodes.length).toBe(4);
+
+        var links = [];
+        for (var lid in graph.links) {
+            links.push(graph.links[lid]);
+        }
+        expect(links.length).toBe(2);
+
+        var orig_link = links.find(function(l) {
+            return l.origin_id === 1 && l.target_id === 2;
+        });
+        expect(orig_link).toBeTruthy();
+
+        var frag_link = links.find(function(l) {
+            return l !== orig_link;
+        });
+        expect(frag_link).toBeTruthy();
+        expect(frag_link.origin_id).not.toBe(1);
+        // target_id may be 3 if it did not conflict with existing nodes
+        expect(frag_link.origin_id).not.toBe(1);
+
+        var all_node_ids = graph._nodes.map(function(n) { return n.id; });
+        expect(all_node_ids).toContain(frag_link.origin_id);
+        expect(all_node_ids).toContain(frag_link.target_id);
+    });
+
+    test("repeated merge does not create duplicate objects", () => {
+        lg.LiteGraph.registerNodeType("test/source", Source);
+        lg.LiteGraph.registerNodeType("test/consumer", Consumer);
+
+        var graph = new lg.LGraph();
+        var src = lg.LiteGraph.createNode("test/source");
+        src.id = 1;
+        graph.add(src);
+        var cons = lg.LiteGraph.createNode("test/consumer");
+        cons.id = 2;
+        graph.add(cons);
+        src.connect(0, cons, 0);
+
+        var frag = new lg.LGraph();
+        var fsrc = lg.LiteGraph.createNode("test/source");
+        fsrc.id = 1;
+        frag.add(fsrc);
+        var fcons = lg.LiteGraph.createNode("test/consumer");
+        fcons.id = 3;
+        frag.add(fcons);
+        fsrc.connect(0, fcons, 0);
+        var frag_data = frag.serialize();
+
+        graph.configure(frag_data, true);
+        var nodeCount1 = graph._nodes.length;
+        var linkCount1 = Object.keys(graph.links).length;
+
+        // Re-serialize fragment for fresh data (avoids mutation from first merge)
+        var frag2 = new lg.LGraph();
+        var fsrc2 = lg.LiteGraph.createNode("test/source");
+        fsrc2.id = 1;
+        frag2.add(fsrc2);
+        var fcons2 = lg.LiteGraph.createNode("test/consumer");
+        fcons2.id = 3;
+        frag2.add(fcons2);
+        fsrc2.connect(0, fcons2, 0);
+        var frag_data2 = frag2.serialize();
+
+        graph.configure(frag_data2, true);
+        var nodeCount2 = graph._nodes.length;
+        var linkCount2 = Object.keys(graph.links).length;
+
+        expect(nodeCount2).toBe(nodeCount1 + 2);
+        expect(linkCount2).toBe(linkCount1 + 1);
+
+        var ids = {};
+        for (var i = 0; i < graph._nodes.length; i++) {
+            var nid = graph._nodes[i].id;
+            expect(ids[nid]).toBeUndefined();
+            ids[nid] = true;
+        }
+    });
+
+    test("save and reopen after merge preserves topology", () => {
+        lg.LiteGraph.registerNodeType("test/source", Source);
+        lg.LiteGraph.registerNodeType("test/consumer", Consumer);
+
+        var graph = new lg.LGraph();
+        var src = lg.LiteGraph.createNode("test/source");
+        src.id = 1;
+        graph.add(src);
+        var cons = lg.LiteGraph.createNode("test/consumer");
+        cons.id = 2;
+        graph.add(cons);
+        src.connect(0, cons, 0);
+
+        var frag = new lg.LGraph();
+        var fsrc = lg.LiteGraph.createNode("test/source");
+        fsrc.id = 1;
+        frag.add(fsrc);
+        var fcons = lg.LiteGraph.createNode("test/consumer");
+        fcons.id = 3;
+        frag.add(fcons);
+        fsrc.connect(0, fcons, 0);
+        var frag_data = frag.serialize();
+
+        // Re-serialize fragment for fresh data
+        var frag_s = new lg.LGraph();
+        var fsrc_s = lg.LiteGraph.createNode("test/source");
+        fsrc_s.id = 1;
+        frag_s.add(fsrc_s);
+        var fcons_s = lg.LiteGraph.createNode("test/consumer");
+        fcons_s.id = 3;
+        frag_s.add(fcons_s);
+        fsrc_s.connect(0, fcons_s, 0);
+        var frag_data_s = frag_s.serialize();
+
+        graph.configure(frag_data_s, true);
+
+        var merged_data = graph.serialize();
+
+        var graph2 = new lg.LGraph();
+        graph2.configure(merged_data);
+
+        expect(graph2._nodes.length).toBe(graph._nodes.length);
+        expect(Object.keys(graph2.links).length).toBe(Object.keys(graph.links).length);
+
+        var has_orig = false;
+        for (var lid in graph2.links) {
+            var l = graph2.links[lid];
+            if (l.origin_id === 1 && l.target_id === 2) {
+                has_orig = true;
+                break;
+            }
+        }
+        expect(has_orig).toBe(true);
+
+        var cloned_links = 0;
+        for (var lid2 in graph2.links) {
+            var l2 = graph2.links[lid2];
+            if (l2.origin_id !== 1 || l2.target_id !== 2) {
+                cloned_links++;
+            }
+        }
+        expect(cloned_links).toBe(1);
+    });
 });

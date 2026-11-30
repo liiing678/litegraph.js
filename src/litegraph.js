@@ -2248,6 +2248,8 @@
 
         var nodes = data.nodes;
 
+        var id_map = {}; // old fragment node id -> new assigned node id
+
         //decode links info (they are very verbose)
         if (data.links && data.links.constructor === Array) {
             var links = [];
@@ -2265,17 +2267,45 @@
             data.links = links;
         }
 
-        //copy all stored fields
-        for (var i in data) {
+        if (!keep_old) {
+            //copy all stored fields
+            for (var i in data) {
 			if(i == "nodes" || i == "groups" ) //links must be accepted
 				continue;
-            this[i] = data[i];
+                this[i] = data[i];
+            }
+        } else {
+            // In keep_old mode, only update counters and merge config/extra
+            if (data.last_node_id != null && data.last_node_id > this.last_node_id) {
+                this.last_node_id = data.last_node_id;
+            }
+            if (data.last_link_id != null && data.last_link_id > this.last_link_id) {
+                this.last_link_id = data.last_link_id;
+            }
+            if (data.config) {
+                for (var k in data.config) {
+                    this.config[k] = data.config[k];
+                }
+            }
+            if (data.extra) {
+                if (!this.extra) {
+                    this.extra = {};
+                }
+                for (var k in data.extra) {
+                    this.extra[k] = data.extra[k];
+                }
+            }
+            if (data.version != null) {
+                this.version = data.version;
+            }
         }
 
         var error = false;
 
         //create nodes
-        this._nodes = [];
+        if (!keep_old) {
+            this._nodes = [];
+        }
         if (nodes) {
             for (var i = 0, l = nodes.length; i < l; ++i) {
                 var n_info = nodes[i]; //stored info
@@ -2295,22 +2325,52 @@
                     //continue;
                 }
 
-                node.id = n_info.id; //id it or it will create a new id
+                var original_id = n_info.id;
+                node.id = original_id; //id it or it will create a new id
                 this.add(node, true); //add before configure, otherwise configure cannot create links
+                id_map[original_id] = node.id;
+
+                // If keep_old and the node id was changed by add(), offset pos
+                if (keep_old && node.id != original_id) {
+                    node.pos = [n_info.pos[0] + 100, n_info.pos[1] + 100];
+                }
             }
 
             //configure nodes afterwards so they can reach each other
             for (var i = 0, l = nodes.length; i < l; ++i) {
                 var n_info = nodes[i];
-                var node = this.getNodeById(n_info.id);
+                var mapped_id = id_map[n_info.id];
+                var node = mapped_id != null ? this.getNodeById(mapped_id) : null;
                 if (node) {
+                    // save the assigned id so configure does not overwrite it
+                    var assigned_id = node.id;
                     node.configure(n_info);
+                    node.id = assigned_id;
                 }
             }
         }
 
+        //merge links from fragment into existing links (keep_old mode)
+        if (keep_old && data.links) {
+            for (var i in data.links) {
+                var link = data.links[i];
+                if (!link) continue;
+                var new_origin = id_map[link.origin_id];
+                var new_target = id_map[link.target_id];
+                if (new_origin != null && new_target != null) {
+                    link.origin_id = new_origin;
+                    link.target_id = new_target;
+                }
+                var new_link_id = ++this.last_link_id;
+                link.id = new_link_id;
+                this.links[new_link_id] = link;
+            }
+        }
+
         //groups
-        this._groups.length = 0;
+        if (!keep_old) {
+            this._groups.length = 0;
+        }
         if (data.groups) {
             for (var i = 0; i < data.groups.length; ++i) {
                 var group = new LiteGraph.LGraphGroup();
@@ -2321,7 +2381,7 @@
 
         this.updateExecutionOrder();
 
-		this.extra = data.extra || {};
+		if (!keep_old) { this.extra = data.extra || {}; }
 
 		if(this.onConfigure)
 			this.onConfigure(data);

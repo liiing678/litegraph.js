@@ -179,7 +179,7 @@ Editor.prototype.onDropItem = function(e)
 		{
 			reader.onload = function(event) {
 				var data = JSON.parse( event.target.result );
-				that.graph.configure(data);
+				that.graph.configure(data, true);
 			};
 			reader.readAsText(file);
 		}
