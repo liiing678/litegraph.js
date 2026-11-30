@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html><head>
+    <title>nested-copy-N6 — Subgraph Clone Fix Verification</title>
+    <meta charset="utf-8">
+    <style>
+        body { margin: 10px; background: #111; color: #eee; font-family: monospace; font-size: 13px; }
+        button { padding: 8px 14px; margin: 4px; cursor: pointer; font-size: 13px; }
+        .pass { color: #0f0; }
+        .fail { color: #f00; }
+        .info { color: #ff0; }
+        #log { background: #1a1a1a; padding: 10px; max-height: 500px; overflow-y: auto; white-space: pre-wrap; }
+        h2 { color: #aaa; margin: 10px 0 5px; }
+    </style>
+</head><body>
+<h2>nested-copy-N6 &nbsp; <small>depth=2; copies=2; outer_links=2</small></h2>
+<p>Verifying: each copy has its own identity, inner refs point only to that copy, outer I/O reconnected, template unaffected.</p>
+<button onclick="runAll()">Run All Tests</button>
+<button onclick="step1()">1. Build &amp; Verify Template</button>
+<button onclick="step2()">2. Clone &amp; Check IDs</button>
+<button onclick="step3()">3. Run Copies</button>
+<button onclick="step4()">4. Save &amp; Reload</button>
+<button onclick="step5()">5. Verify Template Integrity</button>
+<div id="log"></div>
+
+<script src="../src/litegraph.js"></script>
+<script src="../src/nodes/base.js"></script>
+<script src="../src/nodes/events.js"></script>
+<script src="../src/nodes/logic.js"></script>
+<script src="../src/nodes/math.js"></script>
+
+<script>
+var el = document.getElementById('log');
+function L(msg, cls) {
+    var d = document.createElement('div');
+    d.textContent = msg;
+    if (cls) d.className = cls;
+    el.appendChild(d);
+}
+function H(msg) { L('── ' + msg + ' ──', 'info'); }
+
+// ========== Helpers ==========
+function allIDs(g, prefix) {
+    prefix = prefix || '';
+    var s = { nodes: new Set(), links: new Set() };
+    g._nodes.forEach(function(n) {
+        s.nodes.add(prefix + n.id);
+        if (n.type === 'graph/subgraph' && n.subgraph) {
+            var sub = allIDs(n.subgraph, prefix + 'sub:');
+            sub.nodes.forEach(function(id) { s.nodes.add(id); });
+            sub.links.forEach(function(id) { s.links.add(id); });
+        }
+    });
+    for (var lid in g.links) s.links.add(prefix + lid);
+    return s;
+}
+
+function innerNodeIDs(subgraphNode) {
+    return subgraphNode.subgraph._nodes.map(function(n) { return n.id; });
+}
+
+// ========== Step 1: Build template ==========
+var graph, template, constNode, watchNode;
+var clone1, clone2;
+
+function step1() {
+    H('Step 1: Build Template (depth=2 subgraph)');
+    graph = new LiteGraph.LGraph();
+    
+    // Outer
+    constNode = LiteGraph.createNode("basic/const");
+    constNode.pos = [100, 100];
+    constNode.properties.value = 42;
+    graph.add(constNode);
+    
+    template = LiteGraph.createNode("graph/subgraph");
+    template.pos = [300, 100];
+    template.title = "Template";
+    graph.add(template);
+    
+    // Inner graph (depth 1)
+    var ig = template.subgraph;
+    var gi = LiteGraph.createNode("graph/input");
+    gi.pos = [50, 50];
+    ig.add(gi);
+    gi.properties.name = "in";
+    gi.properties.type = "number";
+    
+    var innerConst = LiteGraph.createNode("basic/const");
+    innerConst.pos = [200, 50];
+    innerConst.properties.value = 10;
+    ig.add(innerConst);
+    
+    var nested = LiteGraph.createNode("graph/subgraph");
+    nested.pos = [400, 50];
+    nested.title = "Depth2";
+    ig.add(nested);
+    
+    // Nested inner graph (depth 2)
+    var ng = nested.subgraph;
+    var ngi = LiteGraph.createNode("graph/input");
+    ngi.pos = [50, 50];
+    ng.add(ngi);
+    ngi.properties.name = "nin";
+    ngi.properties.type = "number";
+    
+    var nWatch = LiteGraph.createNode("basic/watch");
+    nWatch.pos = [200, 50];
+    nWatch.title = "InnerWatch";
+    ng.add(nWatch);
+    
+    var ngo = LiteGraph.createNode("graph/output");
+    ngo.pos = [350, 50];
+    ng.add(ngo);
+    ngo.properties.name = "nout";
+    ngo.properties.type = "number";
+    
+    ngi.connect(0, nWatch, 0);
+    nWatch.connect(0, ngo, 0);
+    
+    var go = LiteGraph.createNode("graph/output");
+    go.pos = [600, 50];
+    ig.add(go);
+    go.properties.name = "out";
+    go.properties.type = "number";
+    
+    gi.connect(0, innerConst, 0);
+    innerConst.connect(0, nested, 0);
+    nested.connect(0, go, 0);
+    
+    watchNode = LiteGraph.createNode("basic/watch");
+    watchNode.pos = [550, 100];
+    watchNode.title = "OuterWatch";
+    graph.add(watchNode);
+    
+    constNode.connect(0, template, 0);
+    template.connect(0, watchNode, 0);
+    
+    graph.runStep();
+    var val = watchNode.getInputData(0);
+    L('Template output: ' + val + ' (expected 52 = 42+10)', val === 52 ? 'pass' : 'fail');
+    
+    var ids = allIDs(graph);
+    L('Total node refs: ' + ids.nodes.size + ', link refs: ' + ids.links.size);
+}
+
+// ========== Step 2: Clone twice & check IDs ==========
+function step2() {
+    H('Step 2: Clone Template Twice');
+    if (!graph) step1();
+    
+    clone1 = template.clone();
+    clone1.pos = [300, 300];
+    clone1.title = "Copy-1";
+    graph.add(clone1);
+    
+    clone2 = template.clone();
+    clone2.pos = [300, 500];
+    clone2.title = "Copy-2";
+    graph.add(clone2);
+    
+    L('Copy-1 id=' + clone1.id + ', Copy-2 id=' + clone2.id);
+    
+    // Check inner IDs are different between copies
+    var c1ids = innerNodeIDs(clone1);
+    var c2ids = innerNodeIDs(clone2);
+    var shared = c1ids.filter(function(id) { return c2ids.indexOf(id) !== -1; });
+    
+    if (shared.length === 0) {
+        L('PASS: Copy-1 and Copy-2 inner node IDs are fully independent', 'pass');
+    } else {
+        L('FAIL: Copies share ' + shared.length + ' inner node IDs: ' + JSON.stringify(shared), 'fail');
+    }
+    
+    // Check copies don't share inner IDs with template
+    var tmplIDs = innerNodeIDs(template);
+    var sharedWithTmpl = c1ids.filter(function(id) { return tmplIDs.indexOf(id) !== -1; });
+    if (sharedWithTmpl.length === 0) {
+        L('PASS: Copy-1 inner IDs are independent from Template', 'pass');
+    } else {
+        L('FAIL: Copy-1 shares ' + sharedWithTmpl.length + ' inner IDs with Template', 'fail');
+    }
+    
+    // Also check depth-2 subgraphs
+    var c1depth2 = null, c2depth2 = null;
+    clone1.subgraph._nodes.forEach(function(n) {
+        if (n.type === 'graph/subgraph') c1depth2 = n;
+    });
+    clone2.subgraph._nodes.forEach(function(n) {
+        if (n.type === 'graph/subgraph') c2depth2 = n;
+    });
+    
+    if (c1depth2 && c2depth2) {
+        var d2c1 = innerNodeIDs(c1depth2);
+        var d2c2 = innerNodeIDs(c2depth2);
+        var d2shared = d2c1.filter(function(id) { return d2c2.indexOf(id) !== -1; });
+        if (d2shared.length === 0) {
+            L('PASS: Depth-2 inner node IDs also independent between copies', 'pass');
+        } else {
+            L('FAIL: Depth-2 copies share ' + d2shared.length + ' inner IDs', 'fail');
+        }
+    }
+}
+
+// ========== Step 3: Run copies with outer links ==========
+function step3() {
+    H('Step 3: Connect & Run Both Copies');
+    if (!clone1 || !clone2) step2();
+    
+    // Connect external nodes to copies
+    var c2 = LiteGraph.createNode("basic/const");
+    c2.pos = [80, 300];
+    c2.properties.value = 100;
+    graph.add(c2);
+    c2.connect(0, clone1, 0);
+    
+    var c3 = LiteGraph.createNode("basic/const");
+    c3.pos = [80, 500];
+    c3.properties.value = 200;
+    graph.add(c3);
+    c3.connect(0, clone2, 0);
+    
+    var w1 = LiteGraph.createNode("basic/watch");
+    w1.pos = [550, 300];
+    w1.title = "Watch-C1";
+    graph.add(w1);
+    clone1.connect(0, w1, 0);
+    
+    var w2 = LiteGraph.createNode("basic/watch");
+    w2.pos = [550, 500];
+    w2.title = "Watch-C2";
+    graph.add(w2);
+    clone2.connect(0, w2, 0);
+    
+    graph.runStep();
+    
+    var v1 = w1.getInputData(0);
+    var v2 = w2.getInputData(0);
+    var vTmpl = watchNode.getInputData(0);
+    
+    L('Copy-1 output: ' + v1 + ' (expected 110 = 100+10)', v1 === 110 ? 'pass' : 'fail');
+    L('Copy-2 output: ' + v2 + ' (expected 210 = 200+10)', v2 === 210 ? 'pass' : 'fail');
+    L('Template output: ' + vTmpl + ' (expected 52 = 42+10)', vTmpl === 52 ? 'pass' : 'fail');
+    
+    var allOk = (v1 === 110 && v2 === 210 && vTmpl === 52);
+    L(allOk ? 'ALL OUTPUTS CORRECT' : 'SOME OUTPUTS WRONG', allOk ? 'pass' : 'fail');
+}
+
+// ========== Step 4: Save, reload, verify ==========
+function step4() {
+    H('Step 4: Serialize → Clear → Reload → Verify');
+    if (!clone1 || !clone2) { step2(); step3(); }
+    
+    var serialized = JSON.stringify(graph.serialize());
+    L('Serialized: ' + serialized.length + ' chars');
+    
+    var newGraph = new LiteGraph.LGraph();
+    newGraph.configure(JSON.parse(serialized));
+    
+    // Find copies and template in reloaded graph
+    var reloadedCopies = [];
+    var reloadedTemplate = null;
+    var reloadedW1 = null, reloadedW2 = null, reloadedWTmpl = null;
+    
+    newGraph._nodes.forEach(function(n) {
+        if (n.type === 'graph/subgraph') {
+            if (n.title === 'Template') reloadedTemplate = n;
+            else reloadedCopies.push(n);
+        }
+        if (n.title === 'Watch-C1') reloadedW1 = n;
+        if (n.title === 'Watch-C2') reloadedW2 = n;
+        if (n.title === 'OuterWatch') reloadedWTmpl = n;
+    });
+    
+    L('Reloaded: ' + reloadedCopies.length + ' copies found');
+    
+    // Check inner ID uniqueness after reload
+    if (reloadedCopies.length >= 2) {
+        var rc1ids = innerNodeIDs(reloadedCopies[0]);
+        var rc2ids = innerNodeIDs(reloadedCopies[1]);
+        var rshared = rc1ids.filter(function(id) { return rc2ids.indexOf(id) !== -1; });
+        if (rshared.length === 0) {
+            L('PASS: After reload, copies still have unique inner IDs', 'pass');
+        } else {
+            L('FAIL: After reload, copies share ' + rshared.length + ' inner IDs', 'fail');
+        }
+        
+        if (reloadedTemplate) {
+            var rTmplIDs = innerNodeIDs(reloadedTemplate);
+            var rSharedTmpl = rc1ids.filter(function(id) { return rTmplIDs.indexOf(id) !== -1; });
+            if (rSharedTmpl.length === 0) {
+                L('PASS: After reload, Template IDs independent from copies', 'pass');
+            } else {
+                L('FAIL: After reload, Template shares IDs with copies', 'fail');
+            }
+        }
+    }
+    
+    // Run and verify outputs
+    newGraph.runStep();
+    var rv1 = reloadedW1 ? reloadedW1.getInputData(0) : 'N/A';
+    var rv2 = reloadedW2 ? reloadedW2.getInputData(0) : 'N/A';
+    var rvT = reloadedWTmpl ? reloadedWTmpl.getInputData(0) : 'N/A';
+    
+    L('After reload — C1: ' + rv1 + ' (exp 110), C2: ' + rv2 + ' (exp 210), Tmpl: ' + rvT + ' (exp 52)');
+    var allOk = (rv1 === 110 && rv2 === 210 && rvT === 52);
+    L(allOk ? 'RELOAD VERIFIED — ALL CORRECT' : 'RELOAD HAD ISSUES', allOk ? 'pass' : 'fail');
+}
+
+// ========== Step 5: Template integrity ==========
+function step5() {
+    H('Step 5: Verify Template Still Points To Itself');
+    if (!graph) step1();
+    
+    // Template's inner graph should only reference nodes within itself
+    var tmplInnerNodes = template.subgraph._nodes;
+    var tmplLinks = template.subgraph.links;
+    
+    var tmplNodeIDs = {};
+    tmplInnerNodes.forEach(function(n) { tmplNodeIDs[n.id] = true; });
+    
+    var allLinksInternal = true;
+    for (var lid in tmplLinks) {
+        var link = tmplLinks[lid];
+        if (!tmplNodeIDs[link.origin_id]) {
+            L('FAIL: Template link ' + lid + ' origin ' + link.origin_id + ' not in template inner graph!', 'fail');
+            allLinksInternal = false;
+        }
+        if (!tmplNodeIDs[link.target_id]) {
+            L('FAIL: Template link ' + lid + ' target ' + link.target_id + ' not in template inner graph!', 'fail');
+            allLinksInternal = false;
+        }
+    }
+    
+    if (allLinksInternal) {
+        L('PASS: All template inner links point within itself', 'pass');
+    }
+    
+    // Run template alone to verify it still works
+    var testGraph = new LiteGraph.LGraph();
+    var tc = LiteGraph.createNode("basic/const");
+    tc.pos = [100, 100];
+    tc.properties.value = 5;
+    testGraph.add(tc);
+    
+    var tmplClone = template.clone();
+    tmplClone.pos = [300, 100];
+    testGraph.add(tmplClone);
+    
+    var tw = LiteGraph.createNode("basic/watch");
+    tw.pos = [550, 100];
+    testGraph.add(tw);
+    
+    tc.connect(0, tmplClone, 0);
+    tmplClone.connect(0, tw, 0);
+    
+    testGraph.runStep();
+    var result = tw.getInputData(0);
+    L('Template clone standalone output: ' + result + ' (expected 15 = 5+10)', result === 15 ? 'pass' : 'fail');
+}
+
+function runAll() {
+    el.innerHTML = '';
+    step1();
+    step2();
+    step3();
+    step4();
+    step5();
+    L('');
+    L('═══════════════════════════════════', 'info');
+    L('Test complete: nested-copy-N6', 'info');
+}
+
+L('nested-copy-N6: depth=2, copies=2, outer_links=2');
+L('Click "Run All Tests" or step through individually.');
+</script>
+</body></html>

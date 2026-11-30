@@ -360,26 +360,26 @@
         // Recurse!
         for (const node of graph.nodes) {
             if (node.type === "graph/subgraph") {
-                const merge = reassignGraphUUIDs(node.subgraph);
-                idMap.nodeIDs.assign(merge.nodeIDs)
-                idMap.linkIDs.assign(merge.linkIDs)
+                const merge = this.reassignSubgraphUUIDs(node.subgraph);
+                Object.assign(idMap.nodeIDs, merge.nodeIDs);
+                Object.assign(idMap.linkIDs, merge.linkIDs);
             }
         }
+        // Reset counters since all IDs have been replaced with UUIDs
+        if (graph.last_node_id !== undefined) graph.last_node_id = 0;
+        if (graph.last_link_id !== undefined) graph.last_link_id = 0;
+        return idMap;
     };
 
     Subgraph.prototype.clone = function() {
         var node = LiteGraph.createNode(this.type);
         var data = this.serialize();
 
-        if (LiteGraph.use_uuids) {
-            // LGraph.serialize() seems to reuse objects in the original graph. But we
-            // need to change node IDs here, so clone it first.
-            const subgraph = LiteGraph.cloneObject(data.subgraph)
-
-            this.reassignSubgraphUUIDs(subgraph);
-
-            data.subgraph = subgraph;
-        }
+        // Always clone the subgraph and reassign IDs so each copy
+        // has its own complete identity with unique node/link IDs
+        var subgraph = LiteGraph.cloneObject(data.subgraph);
+        this.reassignSubgraphUUIDs(subgraph);
+        data.subgraph = subgraph;
 
         delete data["id"];
         delete data["inputs"];
