@@ -224,3 +224,166 @@ describe("unregister node types", () => {
         expect(lg.LiteGraph.registered_node_types["blank/node"]).toBeFalsy();
     })
 });
+
+describe("checkNodeTypes hot-swap", () => {
+    let lg;
+
+    beforeEach(() => {
+        jest.resetModules();
+        lg = require("./litegraph");
+        jest.spyOn(console, "log").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    test("transfers _waiting_actions and runtime properties during swap", () => {
+        function NodeV1() {
+            this.addInput("trigger", lg.LiteGraph.ACTION);
+            this.addOutput("out", lg.LiteGraph.EVENT);
+            this.addOutput("out2", lg.LiteGraph.EVENT);
+            this.properties = { answer: 41 };
+            this.credit = 73;
+        }
+        NodeV1.title = "TestNode";
+        NodeV1.prototype.onExecute = function () {};
+        NodeV1.prototype.onAction = function (action, param, options) {
+            this.last_action = action;
+            this.last_param = param;
+            this.triggerSlot(0, param, null, options);
+            this.triggerSlot(1, param, null, options);
+        };
+
+        lg.LiteGraph.registerNodeType("test/plugin_swap", NodeV1);
+
+        var graph = new lg.LGraph();
+        var node = lg.LiteGraph.createNode("test/plugin_swap");
+        graph.add(node);
+
+        var consumer1called = 0;
+        var consumer2called = 0;
+        function Consumer() {
+            this.addInput("in", lg.LiteGraph.ACTION);
+        }
+        Consumer.title = "Consumer";
+        Consumer.prototype.onAction = function (action, param) {
+            if (this.title === "Consumer1") consumer1called++;
+            else consumer2called++;
+        };
+        lg.LiteGraph.registerNodeType("test/consumer", Consumer);
+
+        var c1 = lg.LiteGraph.createNode("test/consumer");
+        c1.title = "Consumer1";
+        graph.add(c1);
+        node.connect(0, c1, 0);
+
+        var c2 = lg.LiteGraph.createNode("test/consumer");
+        c2.title = "Consumer2";
+        graph.add(c2);
+        node.connect(1, c2, 0);
+
+        node._waiting_actions = [["trigger", "hello", {}, 0]];
+
+        expect(node._waiting_actions.length).toBe(1);
+        expect(node.properties.answer).toBe(41);
+        expect(node.credit).toBe(73);
+
+        function NodeV2() {
+            this.addInput("trigger", lg.LiteGraph.ACTION);
+            this.addOutput("out", lg.LiteGraph.EVENT);
+            this.addOutput("out2", lg.LiteGraph.EVENT);
+            this.properties = { answer: 41 };
+        }
+        NodeV2.title = "TestNode";
+        NodeV2.prototype.onExecute = function () {};
+        NodeV2.prototype.onAction = function (action, param, options) {
+            this.last_action_v2 = action;
+            this.triggerSlot(0, param, null, options);
+            this.triggerSlot(1, param, null, options);
+        };
+        lg.LiteGraph.registerNodeType("test/plugin_swap", NodeV2);
+
+        graph.checkNodeTypes();
+
+        var newNode = graph._nodes[0];
+        expect(newNode.constructor).toBe(NodeV2);
+        expect(newNode._waiting_actions).toBeTruthy();
+        expect(newNode._waiting_actions.length).toBe(1);
+        expect(newNode._waiting_actions[0][0]).toBe("trigger");
+        expect(newNode._waiting_actions[0][1]).toBe("hello");
+        expect(newNode.properties.answer).toBe(41);
+        expect(newNode.credit).toBe(73);
+        expect(newNode.inputs.length).toBe(1);
+        expect(newNode.outputs.length).toBe(2);
+        expect(newNode.outputs[0].links.length).toBe(1);
+        expect(newNode.outputs[1].links.length).toBe(1);
+
+        newNode.executePendingActions();
+
+        expect(consumer1called).toBe(1);
+        expect(consumer2called).toBe(1);
+        expect(newNode._waiting_actions.length).toBe(0);
+        expect(newNode.last_action_v2).toBe("trigger");
+    });
+
+    test("node without pending actions still swaps correctly", () => {
+        function NodeV1() {
+            this.addInput("in", "number");
+            this.addOutput("out", "number");
+            this.properties = { value: 42 };
+        }
+        NodeV1.title = "PlainNode";
+        NodeV1.prototype.onExecute = function () {
+            this.setOutputData(0, this.getInputData(0));
+        };
+
+        lg.LiteGraph.registerNodeType("test/plain_swap", NodeV1);
+
+        var graph = new lg.LGraph();
+        var node = lg.LiteGraph.createNode("test/plain_swap");
+        graph.add(node);
+        node.properties.value = 99;
+
+        function NodeV2() {
+            this.addInput("in", "number");
+            this.addOutput("out", "number");
+            this.properties = { value: 42 };
+        }
+        NodeV2.title = "PlainNode";
+        NodeV2.prototype.onExecute = function () {
+            this.setOutputData(0, this.getInputData(0) * 2);
+        };
+        lg.LiteGraph.registerNodeType("test/plain_swap", NodeV2);
+
+        graph.checkNodeTypes();
+
+        var newNode = graph._nodes[0];
+        expect(newNode.constructor).toBe(NodeV2);
+        expect(newNode.properties.value).toBe(99);
+        expect(newNode.id).toBe(node.id);
+        expect(newNode.graph).toBe(graph);
+    });
+
+    test("no swap when constructor matches", () => {
+        function NodeV1() {
+            this.addInput("in", "number");
+            this.addOutput("out", "number");
+        }
+        NodeV1.title = "StableNode";
+        NodeV1.prototype.onExecute = function () {};
+
+        lg.LiteGraph.registerNodeType("test/stable", NodeV1);
+
+        var graph = new lg.LGraph();
+        var node = lg.LiteGraph.createNode("test/stable");
+        graph.add(node);
+        node.customData = "keep-me";
+
+        graph.checkNodeTypes();
+
+        expect(graph._nodes[0]).toBe(node);
+        expect(node.customData).toBe("keep-me");
+    });
+});
+

@@ -1781,6 +1781,41 @@
             if (node.outputs) {
                 newnode.outputs = node.outputs.concat();
             }
+
+            if (node._waiting_actions && node._waiting_actions.length) {
+                newnode._waiting_actions = node._waiting_actions.concat();
+            }
+
+            var skip_properties = {
+                title: true,
+                size: true,
+                graph: true,
+                _pos: true,
+                pos: true,
+                id: true,
+                type: true,
+                inputs: true,
+                outputs: true,
+                connections: true,
+                properties: true,
+                properties_info: true,
+                flags: true,
+                mode: true,
+                order: true,
+                widgets: true,
+                color: true,
+                bgcolor: true,
+                boxcolor: true,
+                shape: true,
+                _waiting_actions: true,
+                action_call: true,
+                execute_triggered: true
+            };
+            for (var k in node) {
+                if (node.hasOwnProperty(k) && !skip_properties[k] && newnode[k] === undefined) {
+                    newnode[k] = node[k];
+                }
+            }
         }
         this.updateExecutionOrder();
     };
