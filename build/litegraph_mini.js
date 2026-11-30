@@ -3206,12 +3206,12 @@
     LGraphNode.prototype.executePendingActions = function() {
         if(!this._waiting_actions || !this._waiting_actions.length)
             return;
-        for(var i = 0; i < this._waiting_actions.length;++i)
+        while(this._waiting_actions.length)
         {
-            var p = this._waiting_actions[i];
-            this.onAction(p[0],p[1],p[2],p[3],p[4]);
-        }        
-        this._waiting_actions.length = 0;
+            var p = this._waiting_actions[0];
+            this._waiting_actions.shift();
+            this.actionDo(p[0],p[1],p[2],p[3],p[4]);
+        }
     }
 
     
@@ -3228,18 +3228,18 @@
             // enable this to give the event an ID
 			if (!options.action_call) options.action_call = this.id+"_exec_"+Math.floor(Math.random()*9999);
             
+            // save execution/action ref before executing so exception paths record completion
+            this.action_call = options.action_call;
+            this.graph.nodes_executedAction[this.id] = options.action_call;
             this.graph.nodes_executing[this.id] = true; //.push(this.id);
 
-            this.onExecute(param, options);
-            
-            this.graph.nodes_executing[this.id] = false; //.pop();
-            
-            // save execution/action ref
-            this.exec_version = this.graph.iteration;
-            if(options && options.action_call){
-                this.action_call = options.action_call; // if (param)
-                this.graph.nodes_executedAction[this.id] = options.action_call;
+            try {
+                this.onExecute(param, options);
+            } finally {
+                this.graph.nodes_executing[this.id] = false; //.pop();
             }
+            
+            this.exec_version = this.graph.iteration;
         }
         else {
         }
@@ -3260,16 +3260,15 @@
 			// enable this to give the event an ID
             if (!options.action_call) options.action_call = this.id+"_"+(action?action:"action")+"_"+Math.floor(Math.random()*9999);
             
+            // save execution/action ref before executing so exception paths record completion
+            this.action_call = options.action_call;
+            this.graph.nodes_executedAction[this.id] = options.action_call;
             this.graph.nodes_actioning[this.id] = (action?action:"actioning"); //.push(this.id);
             
-            this.onAction(action, param, options, action_slot);
-            
-            this.graph.nodes_actioning[this.id] = false; //.pop();
-            
-            // save execution/action ref
-            if(options && options.action_call){
-                this.action_call = options.action_call; // if (param)
-                this.graph.nodes_executedAction[this.id] = options.action_call;
+            try {
+                this.onAction(action, param, options, action_slot);
+            } finally {
+                this.graph.nodes_actioning[this.id] = false; //.pop();
             }
         }
         this.action_triggered = 2; // the nFrames it will be used (-- each step), means "how old" is the event
